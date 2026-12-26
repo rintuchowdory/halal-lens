@@ -273,6 +273,7 @@ textarea:focus, input:focus { outline: none; border-color: #2ee68a66; box-shadow
 
 /* ---------- sheet ---------- */
 .sheet-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-wrap[hidden] { display: none; }
 .sheet-backdrop { position: absolute; inset: 0; background: #02080699; backdrop-filter: blur(3px); animation: fade .2s ease both; }
 .sheet {
   position: relative; width: 100%; max-width: 460px;
