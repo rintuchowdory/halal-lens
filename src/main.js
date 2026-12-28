@@ -17,6 +17,8 @@ function nav(view) {
   $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.nav === view));
   window.scrollTo({ top: 0, behavior: 'instant' });
+  if (view === 'scan') { if (state.mode !== 'paste') startCamera(); }
+  else stopCamera();
   if (view === 'home') renderHome();
   if (view === 'history') renderHistory();
   if (view === 'ingredients') renderIngredients();
@@ -66,13 +68,110 @@ function renderHome() {
   });
 }
 
-/* ---------------- scan ---------------- */
+/* ---------------- scan console ---------------- */
+const cam = { stream: null, detector: null, loop: null, active: false, starting: false };
+
+function setStatus(kind, text) {
+  const pill = $('#cam-status');
+  pill.className = 'status-pill' + (kind ? ' ' + kind : '');
+  $('#cam-status-text').textContent = text;
+}
+
 function setMode(mode) {
   state.mode = mode;
-  $$('.seg').forEach(s => s.classList.toggle('active', s.dataset.mode === mode));
-  ['photo', 'barcode', 'paste'].forEach(m => { $(`#pane-${m}`).hidden = m !== mode; });
+  $$('.mode-card').forEach(c => c.classList.toggle('active', c.dataset.mode === mode));
+  const paste = mode === 'paste';
+  $('#stage-wrap').hidden = paste;
+  $('#pane-paste').hidden = !paste;
+  $('#stage-tag').textContent = mode === 'barcode' ? 'BARCODE' : 'LABEL';
+  $('#manual-wrap').hidden = mode !== 'barcode';
+  $('#scan-hint').textContent = mode === 'barcode'
+    ? 'Hold the barcode inside the frame, it reads by itself.'
+    : 'Fill the frame with the ingredient list, then tap the shutter.';
+  if (paste) stopCamera();
+  else { startCamera(); if (mode === 'barcode' && cam.active) startLiveDetect(); else stopLiveDetect(); }
 }
-$$('.seg').forEach(seg => seg.onclick = () => setMode(seg.dataset.mode));
+
+$$('.mode-card').forEach(card => card.onclick = () => setMode(card.dataset.mode));
+
+function cameraFallback(message) {
+  cam.active = false;
+  $('#stage').classList.remove('has-video', 'detected');
+  $('#cam').hidden = true;
+  $('#stage-hint').textContent = message;
+  setStatus('', 'gallery');
+  stopLiveDetect();
+}
+
+async function startCamera() {
+  if (cam.active || cam.starting) return;
+  if (!navigator.mediaDevices?.getUserMedia) { cameraFallback('This browser has no camera access. Use the gallery button.'); return; }
+  cam.starting = true;
+  setStatus('busy', 'starting');
+  try {
+    const stream = await Promise.race([
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 7000))
+    ]);
+    cam.stream = stream;
+    cam.active = true;
+    const video = $('#cam');
+    video.srcObject = stream;
+    video.hidden = false;
+    await video.play().catch(() => {});
+    $('#stage').classList.add('has-video');
+    setStatus('live', 'live');
+    if (state.mode === 'barcode') startLiveDetect();
+  } catch (err) {
+    cameraFallback(err && err.name === 'NotAllowedError'
+      ? 'Camera blocked. Allow access in the browser, or use the gallery button.'
+      : err && err.message === 'timeout'
+        ? 'No camera answer. Use the gallery button, or tap the camera icon to retry.'
+        : 'No camera available. Use the gallery button.');
+  } finally {
+    cam.starting = false;
+  }
+}
+
+function stopCamera() {
+  stopLiveDetect();
+  if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = null;
+  cam.active = false;
+  const video = $('#cam');
+  video.srcObject = null;
+  video.hidden = true;
+  $('#stage')?.classList.remove('has-video', 'detected');
+  setStatus('', 'standby');
+}
+
+function startLiveDetect() {
+  if (!barcodeSupport() || !cam.active || cam.loop) return;
+  if (!cam.detector) {
+    cam.detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+  }
+  setStatus('live', 'hunting');
+  cam.loop = setInterval(async () => {
+    if (!cam.active || state.view !== 'scan' || state.mode !== 'barcode') { stopLiveDetect(); return; }
+    try {
+      const codes = await cam.detector.detect($('#cam'));
+      if (codes && codes.length) {
+        stopLiveDetect();
+        $('#stage').classList.add('detected');
+        setStatus('busy', 'code found');
+        handleBarcodeCode(codes[0].rawValue);
+      }
+    } catch { /* frame not ready yet */ }
+  }, 400);
+}
+
+function stopLiveDetect() {
+  if (cam.loop) clearInterval(cam.loop);
+  cam.loop = null;
+}
 
 function setProgress(pct, text) {
   const box = $('#progress');
@@ -82,33 +181,110 @@ function setProgress(pct, text) {
 }
 const hideProgress = () => { $('#progress').hidden = true; };
 
-$('#btn-camera').onclick = () => $('#file-camera').click();
+$('#btn-cam-start').onclick = () => { if (cam.active) { stopCamera(); cameraFallback('Camera off. Tap the camera button to restart.'); } else startCamera(); };
 $('#btn-gallery').onclick = () => $('#file-gallery').click();
-$('#capture-box').onclick = () => $('#file-camera').click();
-
-$('#file-camera').onchange = (e) => handlePhoto(e.target.files[0]);
 $('#file-gallery').onchange = (e) => handlePhoto(e.target.files[0]);
+$('#file-camera').onchange = (e) => handlePhoto(e.target.files[0]);
+
+$('#btn-shutter').onclick = async () => {
+  if (state.mode === 'paste') return;
+  if (!cam.active) { $('#file-camera').click(); return; }
+  if (state.mode === 'barcode') { detectOnce(); return; }
+  captureAndRead();
+};
+
+function snapshotCanvas() {
+  const video = $('#cam');
+  const canvas = document.createElement('canvas');
+  const w = video.videoWidth || 1280;
+  const h = video.videoHeight || 960;
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+  return canvas;
+}
+
+async function detectOnce() {
+  if (!barcodeSupport()) { openSheet(sheetHtml('No barcode reader', 'This browser cannot read barcodes. Type the digits under the barcode instead.')); return; }
+  try {
+    setStatus('busy', 'reading code');
+    const detector = cam.detector ||= new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
+    const codes = await detector.detect(snapshotCanvas());
+    if (!codes || !codes.length) {
+      setStatus('live', 'hunting');
+      $('#scan-hint').textContent = 'No code in that frame. Move closer and keep it flat, or type the digits below.';
+      return;
+    }
+    $('#stage').classList.add('detected');
+    handleBarcodeCode(codes[0].rawValue);
+  } catch {
+    setStatus('live', 'hunting');
+  }
+}
+
+async function captureAndRead() {
+  const canvas = snapshotCanvas();
+  const url = canvas.toDataURL('image/jpeg', 0.9);
+  const preview = $('#preview');
+  preview.src = url;
+  preview.hidden = false;
+  $('#btn-shutter').classList.add('busy');
+  try {
+    setStatus('busy', 'reading');
+    setProgress(0.05, 'Reading the label…');
+    const raw = await readLabel(canvas, (p) => {
+      setProgress(0.1 + p * 0.85, p < 0.99 ? `Reading the label… ${Math.round(p * 100)}%` : 'Finishing up…');
+      setStatus('busy', `read ${Math.round(p * 100)}%`);
+    });
+    setProgress(1, 'Matching ingredients…');
+    setStatus('busy', 'matching');
+    const block = extractIngredientBlock(raw);
+    hideProgress();
+    if (!block || block.length < 8) {
+      setStatus('live', 'live');
+      openSheet(sheetHtml('No text found', 'The frame was too blurry or too dark to read. Get closer, avoid glare, and keep the ingredient list flat.'));
+      return;
+    }
+    finishAnalysis({ text: block, name: '', image: url, source: 'photo' });
+  } catch (err) {
+    hideProgress();
+    setStatus('live', 'live');
+    openSheet(sheetHtml('Could not read that photo', `${err.message || 'The reader failed.'} You can type the ingredients in the Text tab instead.`));
+  } finally {
+    $('#btn-shutter').classList.remove('busy');
+  }
+}
 
 async function handlePhoto(file) {
   if (!file) return;
   const url = URL.createObjectURL(file);
   const img = $('#preview');
-  img.src = url; img.hidden = false;
+  img.src = url;
+  img.hidden = false;
+  $('#btn-shutter').classList.add('busy');
   try {
+    setStatus('busy', 'reading');
     setProgress(0.05, 'Warming up the text reader…');
-    const raw = await readLabel(url, (p) => setProgress(0.1 + p * 0.85, p < 0.99 ? `Reading the label… ${Math.round(p * 100)}%` : 'Finishing up…'));
+    const raw = await readLabel(url, (p) => {
+      setProgress(0.1 + p * 0.85, p < 0.99 ? `Reading the label… ${Math.round(p * 100)}%` : 'Finishing up…');
+      setStatus('busy', `read ${Math.round(p * 100)}%`);
+    });
     setProgress(1, 'Matching ingredients…');
+    setStatus('busy', 'matching');
     const block = extractIngredientBlock(raw);
+    hideProgress();
     if (!block || block.length < 8) {
-      hideProgress();
-      openSheet(`<div class="grab"></div><h3>No text found</h3><p>The photo was too blurry or too dark to read. Try again with the ingredient list filling the frame, in good light.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
+      setStatus(cam.active ? 'live' : '', cam.active ? 'live' : 'gallery');
+      openSheet(sheetHtml('No text found', 'The photo was too blurry or too dark to read. Try again with the ingredient list filling the frame, in good light.'));
       return;
     }
-    hideProgress();
     finishAnalysis({ text: block, name: '', image: url, source: 'photo' });
   } catch (err) {
     hideProgress();
-    openSheet(`<div class="grab"></div><h3>Could not read that photo</h3><p>${esc(err.message || 'The reader failed.')} You can paste the ingredients instead.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
+    setStatus(cam.active ? 'live' : '', cam.active ? 'live' : 'gallery');
+    openSheet(sheetHtml('Could not read that photo', `${err.message || 'The reader failed.'} You can type the ingredients in the Text tab instead.`));
+  } finally {
+    $('#btn-shutter').classList.remove('busy');
   }
 }
 
@@ -118,54 +294,44 @@ $('#btn-paste').onclick = () => {
   finishAnalysis({ text, name: '', source: 'paste' });
 };
 
-/* barcode */
-$('#btn-barcode-camera').onclick = () => $('#file-barcode-camera').click();
-$('#btn-barcode-gallery').onclick = () => $('#file-barcode-gallery').click();
-$('#file-barcode-camera').onchange = (e) => handleBarcodeImage(e.target.files[0]);
-$('#file-barcode-gallery').onchange = (e) => handleBarcodeImage(e.target.files[0]);
+const updatePasteCount = () => {
+  const value = $('#paste-input').value;
+  $('#paste-count').textContent = value.length;
+  $('#paste-words').textContent = value.split(/[,;\n]/).filter(p => p.trim().length > 1).length;
+};
+$('#paste-input').addEventListener('input', updatePasteCount);
+
 $('#btn-barcode-manual').onclick = () => {
   const code = $('#manual-barcode').value.replace(/\D/g, '');
   if (code.length >= 8) handleBarcodeCode(code);
 };
 
-async function handleBarcodeImage(file) {
-  if (!file) return;
-  if (!barcodeSupport()) {
-    openSheet(`<div class="grab"></div><h3>This browser can't read barcodes</h3><p>Chrome on Android and desktop support it. Type the number under the barcode instead, or scan the ingredient list with the camera.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
-    return;
-  }
-  try {
-    setProgress(0.3, 'Looking for a barcode…');
-    const code = await detectBarcode(file);
-    hideProgress();
-    if (!code) {
-      openSheet(`<div class="grab"></div><h3>No barcode found</h3><p>Hold the phone closer and keep the barcode flat, or type the number under it.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
-      return;
-    }
-    handleBarcodeCode(code);
-  } catch {
-    hideProgress();
-    openSheet(`<div class="grab"></div><h3>Barcode not readable</h3><p>Try again, or type the digits under the barcode.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
-  }
-}
-
 async function handleBarcodeCode(code) {
   try {
+    setStatus('busy', 'looking up');
     setProgress(0.6, `Looking up ${code}…`);
     const product = await lookupBarcode(code);
     hideProgress();
     if (!product) {
-      openSheet(`<div class="grab"></div><h3>Not in the database</h3><p>Barcode ${esc(code)} isn't in Open Food Facts. Scan the ingredient list with the camera instead, that works on any product.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
+      setStatus('live', 'hunting');
+      openSheet(sheetHtml('Not in the database', `Barcode ${code} is not in Open Food Facts. Scan the ingredient list instead, that works on any product.`));
       return;
     }
     if (!product.ingredients) {
-      openSheet(`<div class="grab"></div><h3>${esc(product.name || 'Product found')}</h3><p>This product has no ingredient list in the database. Photograph the label and I'll read it.</p><button class="btn primary wide" data-close-sheet>Close</button>`);
+      setStatus('live', 'hunting');
+      openSheet(sheetHtml(product.name || 'Product found', 'This product has no ingredient list in the database. Photograph the label and I will read it.'));
       return;
     }
-    finishAnalysis({ text: product.ingredients, name: [product.brand, product.name].filter(Boolean).join(' ') || `Product ${code}`, image: product.image, source: 'barcode' });
+    finishAnalysis({
+      text: product.ingredients,
+      name: [product.brand, product.name].filter(Boolean).join(' ') || `Product ${code}`,
+      image: product.image,
+      source: 'barcode'
+    });
   } catch {
     hideProgress();
-    openSheet(`<div class="grab"></div><h3>Lookup failed</h3><p>The product database didn't answer. Check your connection and try again.</p><button class="btn ghost wide" data-close-sheet>Close</button>`);
+    setStatus('live', 'hunting');
+    openSheet(sheetHtml('Lookup failed', 'The product database did not answer. Check your connection and try again.'));
   }
 }
 
@@ -318,6 +484,11 @@ function closeSheet() {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
+function sheetHtml(title, body, action = 'Close') {
+  return `<div class="grab"></div><h3>${esc(title)}</h3><p>${esc(body)}</p>
+    <button class="btn ghost wide" data-close-sheet>${esc(action)}</button>`;
+}
+
 function openIngredientSheet(item) {
   const copy = STATUS_COPY[item.status] || STATUS_COPY.unknown;
   openSheet(`
@@ -338,6 +509,10 @@ function openIngredientSheet(item) {
 /* ---------------- boot ---------------- */
 renderHome();
 nav('home');
+
+// Deep link: /?view=scan|ingredients|history|settings opens that screen directly.
+const viewParam = new URLSearchParams(location.search).get('view');
+if (viewParam && ['scan', 'ingredients', 'history', 'settings', 'home'].includes(viewParam)) nav(viewParam);
 
 // Demo entry point: /?demo=chocolate|gummies|cheese opens a sample result.
 const demo = new URLSearchParams(location.search).get('demo');

@@ -8,9 +8,15 @@ Built as a mobile-first PWA, so it installs on a phone home screen and works lik
 
 ## What it does
 
+- **Live camera console** — rear camera preview with a scan frame, sweeping laser and a digital status
+  readout (standby / live / reading / matching). Tap the shutter to capture the frame you want.
 - **Photo scan** — label text is read in the browser with tesseract.js (no image ever leaves the device).
-- **Barcode scan** — BarcodeDetector reads EAN/UPC, then Open Food Facts supplies the ingredient list.
-- **Paste text** — type or copy an ingredient list.
+- **Barcode scan** — live detection on the video stream (BarcodeDetector), with a still capture and a manual
+  digits fallback; Open Food Facts supplies the ingredient list.
+- **Text mode** — type or paste an ingredient list, with a live character and ingredient counter.
+- **Deep links** — `/?view=scan`, `/?view=ingredients`, `/?view=history`, `/?demo=gummies` for shortcuts
+  and screenshots.
+- **Camera fallback** — if the camera is blocked, slow or missing, the gallery picker takes over.
 - **Verdict engine** — worst ingredient decides: one haram makes the product haram, one doubtful makes it
   mushbooh. Strict mode treats every doubtful item as haram.
 - **Ingredient index** — 117 entries, 550+ aliases, searchable and filterable, each with a reason.

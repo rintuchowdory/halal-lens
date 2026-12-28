@@ -73,56 +73,78 @@
 
     <!-- SCAN -->
     <section class="view" id="view-scan">
-      <h1 class="page-title">Scan</h1>
-      <p class="sub">Fill the frame with the ingredient list. More light, less glare, flatter page.</p>
-
-      <div class="segmented" id="scan-modes">
-        <button class="seg active" data-mode="photo">Photo</button>
-        <button class="seg" data-mode="barcode">Barcode</button>
-        <button class="seg" data-mode="paste">Paste</button>
+      <div class="scan-head">
+        <div>
+          <h1 class="page-title">Scan</h1>
+          <p class="sub" id="scan-sub">Line the ingredient list up inside the frame.</p>
+        </div>
+        <span class="status-pill" id="cam-status"><i></i><b id="cam-status-text">standby</b></span>
       </div>
 
-      <div id="pane-photo" class="pane">
-        <label class="capture" id="capture-box">
-          <input type="file" accept="image/*" capture="environment" id="file-camera" hidden />
-          <input type="file" accept="image/*" id="file-gallery" hidden />
-          <div class="capture-inner">
-            <svg viewBox="0 0 24 24" class="capture-ico"><path d="M4 8V6a2 2 0 0 1 2-2h2M20 8V6a2 2 0 0 0-2-2h-2M4 16v2a2 2 0 0 0 2 2h2M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M7.5 12h9"/></svg>
-            <strong>Photograph the label</strong>
-            <small>or pick a photo from your gallery</small>
+      <div class="mode-cards" id="scan-modes">
+        <button class="mode-card active" data-mode="photo">
+          <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6h6.6l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.4" r="3.1"/></svg>
+          <span>Label</span><small>read the text</small>
+        </button>
+        <button class="mode-card" data-mode="barcode">
+          <svg viewBox="0 0 24 24"><path d="M4 5v14M7.5 5v14M11 5v9M14.5 5v14M18 5v9M20.5 5v14"/></svg>
+          <span>Barcode</span><small>live detect</small>
+        </button>
+        <button class="mode-card" data-mode="paste">
+          <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>
+          <span>Text</span><small>type it in</small>
+        </button>
+      </div>
+
+      <div id="stage-wrap">
+        <div class="stage" id="stage">
+          <video id="cam" playsinline muted autoplay hidden></video>
+          <div class="stage-grid"></div>
+          <div class="scan-frame" id="scan-frame">
+            <i class="cnr tl"></i><i class="cnr tr"></i><i class="cnr bl"></i><i class="cnr br"></i>
+            <div class="laser"></div>
           </div>
-        </label>
-        <div class="capture-actions">
-          <button class="btn primary" id="btn-camera">Open camera</button>
-          <button class="btn ghost" id="btn-gallery">Gallery</button>
+          <span class="stage-tag" id="stage-tag">LABEL</span>
+          <span class="stage-coords" id="stage-coords">00.00 · 00.00</span>
+          <div class="stage-hint" id="stage-hint">Camera starting…</div>
         </div>
-        <img id="preview" class="preview" alt="" hidden />
-        <div id="progress" class="progress" hidden><div class="bar"><span></span></div><p id="progress-text">Reading the label…</p></div>
-      </div>
 
-      <div id="pane-barcode" class="pane" hidden>
-        <p class="hint">Point the camera at the barcode, or upload a photo of it. The product's ingredient list is fetched from the Open Food Facts database.</p>
-        <div class="capture-actions">
-          <button class="btn primary" id="btn-barcode-camera">Scan barcode</button>
-          <button class="btn ghost" id="btn-barcode-gallery">From gallery</button>
+        <div class="shutter-row">
+          <button class="round-btn" id="btn-gallery" aria-label="Choose a photo">
+            <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3.5 3.5 2.5-2.5L19 17"/></svg>
+          </button>
+          <button class="shutter" id="btn-shutter" aria-label="Scan">
+            <span></span>
+          </button>
+          <button class="round-btn" id="btn-cam-start" aria-label="Start camera">
+            <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6h6.6l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.4" r="3.1"/></svg>
+          </button>
         </div>
-        <input type="file" accept="image/*" capture="environment" id="file-barcode-camera" hidden />
-        <input type="file" accept="image/*" id="file-barcode-gallery" hidden />
-        <div class="field">
-          <label for="manual-barcode">Or type the barcode</label>
+
+        <p class="hint center" id="scan-hint">Fill the frame with the ingredient list, then tap the shutter.</p>
+
+        <div class="manual" id="manual-wrap" hidden>
+          <label for="manual-barcode">Barcode digits</label>
           <div class="row">
-            <input id="manual-barcode" inputmode="numeric" placeholder="4006381333931" />
+            <input id="manual-barcode" inputmode="numeric" autocomplete="off" placeholder="4006381333931" />
             <button class="btn primary small" id="btn-barcode-manual">Check</button>
           </div>
         </div>
+
+        <img id="preview" class="preview" alt="" hidden />
+        <div id="progress" class="progress" hidden><div class="bar"><span></span></div><p id="progress-text">Reading the label…</p></div>
+
+        <input type="file" accept="image/*" capture="environment" id="file-camera" hidden />
+        <input type="file" accept="image/*" id="file-gallery" hidden />
       </div>
 
       <div id="pane-paste" class="pane" hidden>
         <div class="field">
           <label for="paste-input">Ingredients text</label>
-          <textarea id="paste-input" rows="7" placeholder="Sugar, cocoa mass, cocoa butter, soya lecithin (E322), natural flavouring…"></textarea>
+          <textarea id="paste-input" rows="8" class="mono" spellcheck="false" placeholder="Sugar, cocoa mass, cocoa butter, soya lecithin (E322), natural flavouring…"></textarea>
+          <div class="counter"><span id="paste-count">0</span> characters · <span id="paste-words">0</span> ingredients</div>
         </div>
-        <button class="btn primary" id="btn-paste">Analyse ingredients</button>
+        <button class="btn primary wide" id="btn-paste">Analyse ingredients</button>
       </div>
     </section>
 
